@@ -324,11 +324,12 @@ extension AppOptions {
         return s.isEmpty ? "None" : s.joined(separator: ", ")
     }
 
-    func extrasLine(_ info: IPAInfo) -> String {
+    func extrasLine(_ info: IPAInfo, onPhone: Bool = false) -> String {
         let inside = info.extensions.count + (info.hasWatch ? 1 : 0)
         guard inside > 0 else { return "None" }
         let kept = extrasKept(info)
         if kept == 0 { return "Left out" }
+        if onPhone { return "\(kept) kept" }
         return "\(kept) kept, \(kept == 1 ? "costs an App ID" : "cost \(kept) App IDs")"
     }
 
@@ -340,6 +341,7 @@ extension AppOptions {
 
 extension String {
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+    var loweredFirst: String { prefix(1).lowercased() + dropFirst() }
 
     /// "on Monday", but plain "today" and "yesterday".
     var onDay: String { ["today", "tomorrow", "yesterday"].contains(self) ? self : "on \(self)" }

@@ -18,7 +18,7 @@ func draw(_ px: Int) -> Data {
     shape.fill()
     // Bars start at the left edge, square there and round where they end. Soonest on top.
     shape.addClip()
-    let height = rect.width * 0.165, gap = rect.width * 0.085, radius = height * 0.3
+    let height = rect.width * 0.14, gap = rect.width * 0.065, radius = height * 0.3
     let bottom = rect.midY - (height * 3 + gap * 2) / 2
     let ink = NSColor(srgbRed: 0x11 / 255, green: 0x11 / 255, blue: 0x11 / 255, alpha: 1)
     let hot = NSColor(srgbRed: 0xC9 / 255, green: 0x34 / 255, blue: 0, alpha: 1)

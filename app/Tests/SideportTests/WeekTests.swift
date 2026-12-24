@@ -188,6 +188,21 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(store.library.map(\.displayName), ["UTM", "Kodi"])
     }
 
+    func testAnOldSwapChoiceNeverTakesAnAppOff() {
+        let apps = ["UTM", "Kodi", "Delta"].map { sample($0, ends: soon) }
+        let store = sampleStore(apps + [sample("iSH", ends: nil, onPhone: false)])
+        store.appIdQuota = AppIdQuota(available: 8, max: 10)
+        var ish = store.library[3]
+        XCTAssertNil(store.swapTarget(ish, on: "phone"), "nothing was agreed")
+        store.swaps[ish.id] = (bundleId: "test.UTM.TEAM", name: "UTM")
+        XCTAssertEqual(store.swapTarget(ish, on: "phone"), "test.UTM.TEAM")
+        ish.installedBundleId = "test.iSH.TEAM"
+        XCTAssertNil(store.swapTarget(ish, on: "phone"), "it has its own place now")
+        ish.installedBundleId = nil
+        store.deviceApps["phone"]?.removeAll { $0.name == "Kodi" }
+        XCTAssertNil(store.swapTarget(ish, on: "phone"), "there's room already")
+    }
+
     func testFullPhone() {
         let apps = ["UTM", "Kodi", "Delta"].enumerated().map { sample($1, ends: soon.addingTimeInterval(Double(3 - $0) * 86_400)) }
         let store = sampleStore(apps)

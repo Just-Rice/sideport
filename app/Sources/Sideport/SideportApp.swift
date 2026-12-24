@@ -13,7 +13,7 @@ struct SideportApp: App {
         }
         .handlesExternalEvents(matching: ["*"])
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1120, height: 760)
+        .defaultSize(width: 1120, height: 800)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Add an App\u{2026}") { chooseIPAs(store) }.keyboardShortcut("o")

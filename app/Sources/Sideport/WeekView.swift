@@ -15,7 +15,7 @@ struct WeekView: View {
         TimelineView(.everyMinute) { _ in
             GeometryReader { g in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 32) {
+                    VStack(alignment: .leading, spacing: 26) {
                         headline
                         if installed.isEmpty {
                             if inFolder.isEmpty { EmptyWeek() } else { firstApp }
@@ -254,9 +254,9 @@ struct FolderRow: View {
                     Button("What happened") { store.trouble = Store.TroubleCase(appId: app.id) }.buttonStyle(TextButton())
                 }
                 if app.installAfter != nil {
-                    Button("Don't wait") { cancelWait() }.buttonStyle(TextButton())
+                    Button("Cancel that") { cancelWait() }.buttonStyle(TextButton())
                 }
-                Button(store.isFull(app.deviceUDID ?? store.selectedDevice?.udid) ? "Swap in" : "Install") { store.edit(app) }
+                Button(app.installAfter != nil ? "Install now" : store.isFull(app.deviceUDID ?? store.selectedDevice?.udid) ? "Swap in" : "Install") { store.edit(app) }
                     .buttonStyle(TextButton())
                     .accessibilityLabel("Install \(app.displayName)")
             }
@@ -299,6 +299,7 @@ struct FolderMenu: View {
         .menuStyle(.borderlessButton)
         .tint(Look.quiet)
         .fixedSize()
+        .padding(.leading, -3)
         .help("Every IPA in \((store.watchFolder as NSString).abbreviatingWithTildeInPath) shows up here")
     }
 }

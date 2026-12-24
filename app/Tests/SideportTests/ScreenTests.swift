@@ -37,7 +37,7 @@ final class ScreenTests: XCTestCase {
         try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: "\(folder)/\(name).png"))
     }
 
-    private let window = CGSize(width: 1120, height: 760)
+    private let window = CGSize(width: 1120, height: 800)
 
     func testWeek() throws {
         try draw("week", RootView().environmentObject(store), window)
@@ -109,7 +109,7 @@ final class ScreenTests: XCTestCase {
         s.library[1] = fail(s.library[1], "socket closed", phoneGone: true)
         s.library[0].expires = day(7)
         let item = Store.TroubleCase(appId: s.library[1].id, done: [s.library[0].id])
-        let size = CGSize(width: 680, height: 560)
+        let size = CGSize(width: 680, height: 600)
         try draw("trouble", TroubleView(item: item, signIn: {}).environmentObject(s), size)
         s.library[1].clearTrouble()
         s.library[1].expires = day(7)

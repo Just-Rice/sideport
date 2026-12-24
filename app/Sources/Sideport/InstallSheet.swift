@@ -117,7 +117,7 @@ struct InstallSheet: View {
         case .look: return name
         case .runs: return draft.app.options.runsLike
         case .tweaks: return draft.app.options.tweaksLine
-        case .extras: return draft.app.options.extrasLine(draft.info)
+        case .extras: return draft.app.options.extrasLine(draft.info, onPhone: onPhone)
         case .signing: return draft.app.signing == .appleID ? draft.app.account ?? store.currentAccount?.email ?? "Not signed in" : draft.app.signing.label
         }
     }
@@ -361,7 +361,7 @@ struct InstallSheet: View {
 
     @ViewBuilder private var extrasPage: some View {
         let info = draft.info
-        Text(quota.map { "Each one that stays in uses an App ID. " + Limits.cost(cost, $0) } ?? "Extras are the smaller apps that come inside this one.")
+        Text(quota.map { "Each one that stays in needs its own App ID. \(name) \(Limits.cost(cost, $0).loweredFirst)" } ?? "Extras are the smaller apps that come inside this one.")
             .font(.system(size: 15)).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true)
         toggle(o.removeExtensions, "Leave out extensions",
                info.extensions.isEmpty ? "This app has none." : "Widgets, share buttons and so on: \(info.extensions.joined(separator: ", ")).")

@@ -29,7 +29,7 @@ enum Look {
 extension View {
     /// A screen's headline.
     func headline(_ size: CGFloat) -> some View {
-        font(.system(size: size, weight: .bold)).tracking(size * -0.028).foregroundStyle(Look.ink)
+        font(.system(size: size, weight: .bold)).tracking(size * -0.014).foregroundStyle(Look.ink)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
     }

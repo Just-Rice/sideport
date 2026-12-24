@@ -107,7 +107,7 @@ final class Store: ObservableObject {
     private var jobQueue: [() async -> Void] = []
     private var running = false
     /// Swaps that have been agreed to but not done yet: app in the library to the bundle ID coming off the phone.
-    private var swaps: [UUID: (bundleId: String, name: String)] = [:]
+    var swaps: [UUID: (bundleId: String, name: String)] = [:]
     private var swappedOut: [UUID: String] = [:]
     /// False for a Store that only holds sample data: no engine, timers, notifications or saving.
     private let live: Bool
@@ -352,6 +352,14 @@ final class Store: ObservableObject {
     func isFull(_ udid: String?) -> Bool {
         guard appIdQuota != nil, let udid, let apps = deviceApps[udid] else { return false }
         return apps.filter(\.sideloaded).count >= Store.freeAppLimit
+    }
+
+    /// The app that was agreed to come off for this one, if it still has to. Never for an app that's already on
+    /// the phone: it has its own place, and an old choice mustn't take anything off later.
+    func swapTarget(_ app: LibraryApp, on udid: String) -> String? {
+        guard !app.isInstalled, isFull(udid), let old = swaps[app.id]?.bundleId,
+              deviceApps[udid]?.contains(where: { $0.bundleId == old }) == true else { return nil }
+        return old
     }
 
     /// What could come off a phone to make room: soonest to stop opening first.
@@ -652,7 +660,7 @@ final class Store: ObservableObject {
             app.deviceName = devices.first { $0.udid == udid }?.name ?? app.deviceName
         }
         if let exportTo { args["export"] = exportTo.path }
-        if !exportOnly, let udid = args["udid"] as? String, let swap = swaps[appId], isFull(udid) { args["replace"] = swap.bundleId }
+        if !exportOnly, let udid = args["udid"] as? String, let old = swapTarget(app, on: udid) { args["replace"] = old }
 
         let started = Date()
         do {
@@ -672,7 +680,10 @@ final class Store: ObservableObject {
                 app.iconPath = fresh.icon ?? app.iconPath
             }
             ok = true
-            swappedOut[appId] = nil
+            if !exportOnly {
+                swaps[appId] = nil
+                swappedOut[appId] = nil
+            }
             update(app)
             let secs = Int(Date().timeIntervalSince(started))
             let what = exportOnly ? "Exported" : "Installed"

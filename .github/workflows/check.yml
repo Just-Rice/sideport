@@ -32,14 +32,6 @@ jobs:
           name: screens
           path: ${{ runner.temp }}/shots
 
-      - name: Print small copies of the screens (temporary)
-        run: |
-          cd "$RUNNER_TEMP/shots"
-          for f in *.png; do
-            sips -Z 1120 -s format jpeg -s formatOptions 65 "$f" --out /tmp/shot.jpg >/dev/null
-            echo "SHOT $f $(base64 -i /tmp/shot.jpg | tr -d '\n')"
-          done
-
   engine:
     runs-on: ubuntu-latest
     timeout-minutes: 20

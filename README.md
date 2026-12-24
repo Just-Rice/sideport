@@ -4,6 +4,8 @@ A Mac app for sideloading IPAs onto an iPhone with your Apple ID and keeping the
 
 Every app is a bar that ends on the day it stops opening. Orange ones need doing. Press **Refresh**, and that's the week sorted.
 
+![The week: each app is a bar ending on the day it stops opening](docs/week.jpg)
+
 ## Download
 
 Get `Sideport-<version>.zip` from [Releases](../../releases/latest), unzip it and move `Sideport.app` to Applications. It runs on macOS 13 or later, on Apple silicon and Intel.

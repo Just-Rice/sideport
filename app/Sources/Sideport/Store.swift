@@ -555,7 +555,7 @@ final class Store: ObservableObject {
         let job = Job(id: UUID().uuidString, appId: app.id, title: app.displayName,
                       kind: exportOnly ? .export : app.isInstalled ? .refresh : .install, stage: Job.waiting)
         jobs.append(job)
-        enqueue { [weak self] in await self?.run(job: job.id, appId: app.id, exportTo: exportTo, exportOnly: exportOnly) }
+        enqueue { [weak self] in await self?.perform(job: job.id, appId: app.id, exportTo: exportTo, exportOnly: exportOnly) }
     }
 
     /// Finishes the app being worked on, then stops. Stopping halfway through one could leave it half installed.
@@ -619,7 +619,7 @@ final class Store: ObservableObject {
         }
     }
 
-    private func run(job: String, appId: UUID, exportTo: URL?, exportOnly: Bool) async {
+    private func perform(job: String, appId: UUID, exportTo: URL?, exportOnly: Bool) async {
         // Taken out of the list by stopAfterCurrent while it was waiting.
         guard let index = jobs.firstIndex(where: { $0.id == job }) else { return }
         jobs[index].stage = "Starting"

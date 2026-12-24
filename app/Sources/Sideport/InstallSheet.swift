@@ -441,7 +441,7 @@ struct InstallSheet: View {
             SectionTitle(title: title, subtitle: subtitle).frame(maxWidth: .infinity, alignment: .leading)
         }
         .toggleStyle(.switch)
-        .tint(Look.ink)
+        .tint(Look.hot)
     }
 
     private func fileRow(_ text: String, remove: @escaping () -> Void) -> some View {

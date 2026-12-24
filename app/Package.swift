@@ -6,5 +6,6 @@ let package = Package(
     platforms: [.macOS(.v13)],
     targets: [
         .executableTarget(name: "Sideport", path: "Sources/Sideport", linkerSettings: [.linkedLibrary("sqlite3")]),
+        .testTarget(name: "SideportTests", dependencies: ["Sideport"], path: "Tests/SideportTests"),
     ]
 )

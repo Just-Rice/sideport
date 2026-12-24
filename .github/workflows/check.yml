@@ -1,0 +1,49 @@
+name: Check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test the app
+        working-directory: app
+        env:
+          SIDEPORT_SHOTS: ${{ runner.temp }}/shots
+        run: swift test
+      - name: Draw the icon
+        run: |
+          swift tools/make_icon.swift "$RUNNER_TEMP/AppIcon.iconset"
+          mkdir -p "$RUNNER_TEMP/shots"
+          cp "$RUNNER_TEMP/AppIcon.iconset/icon_256x256.png" "$RUNNER_TEMP/shots/icon.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: ${{ runner.temp }}/shots
+
+  engine:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            engine/target
+          key: engine-${{ hashFiles('engine/Cargo.lock') }}
+      - name: Check the engine
+        working-directory: engine
+        run: cargo check --locked

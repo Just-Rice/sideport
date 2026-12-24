@@ -819,6 +819,13 @@ async fn install(req: &Value) -> Result<Value> {
     }
 
     if let Some((route, _)) = &device {
+        // Swapping one app for another: the old one only comes off once the new one is signed, so a failed
+        // sign-in or a used-up limit doesn't cost anything.
+        if let (Some(udid), Some(old)) = (&install_to, opt(req, "replace")) {
+            progress(&job, "Making room", 58);
+            uninstall(udid, old).await.context("couldn't take the old app off the phone")?;
+            event("replaced", json!({ "job": job, "udid": udid, "bundle_id": old }));
+        }
         progress(&job, if route.connection() == "usb" { "Sending to the device" } else { "Sending to the device over Wi-Fi" }, 60);
         let job2 = job.clone();
         idevice::utils::installation::install_package_with_callback(

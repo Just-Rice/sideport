@@ -46,23 +46,6 @@ struct AppOptions: Codable, Equatable {
         if !substratePath.isEmpty { o["substrate_path"] = substratePath }
         return o
     }
-
-    /// Options that change something, for the little summary under each app.
-    var summary: [String] {
-        var s: [String] = []
-        if !name.isEmpty { s.append("Renamed") }
-        if !iconPath.isEmpty { s.append("Custom icon") }
-        if fileSharing { s.append("File sharing") }
-        if removeDeviceLimits { s.append("No device limits") }
-        if removeExtensions { s.append("No extensions") }
-        if proMotion { s.append("120 Hz") }
-        if gameMode { s.append("Game Mode") }
-        if !tweaks.isEmpty { s.append("\(tweaks.count) tweak\(tweaks.count == 1 ? "" : "s")") }
-        if !tweaks.isEmpty && tweakLoader != .elleKit { s.append(tweakLoader.shortLabel) }
-        if !autoBundleId && bundleId.isEmpty { s.append("Original bundle ID") }
-        if enableDebugging { s.append("Debugging") }
-        return s
-    }
 }
 
 extension AppOptions {
@@ -109,13 +92,6 @@ enum TweakLoader: String, Codable, CaseIterable, Identifiable {
         case .elleKit: return "ElleKit (built in)"
         case .substrate: return "Cydia Substrate (your own copy)"
         case .none: return "None"
-        }
-    }
-    var shortLabel: String {
-        switch self {
-        case .elleKit: return "ElleKit"
-        case .substrate: return "Substrate"
-        case .none: return "No loader"
         }
     }
 }
@@ -189,6 +165,12 @@ struct LibraryApp: Codable, Identifiable, Equatable {
     var autoRefresh = true
     var pinned = false
     var importedFrom: String?
+    // Added after 1.0. Optional, so a library saved by an older Sideport still loads.
+    var troubleKind: String?             // what `lastError` was about, see Trouble.Kind
+    var lastFailed: Date?
+    var failures: Int?                   // in a row, for spacing out automatic retries
+    var retryOnConnect: Bool?            // the phone went away mid-install: finish when it's back
+    var installAfter: Date?              // waiting for an App ID to come back
 
     var displayName: String { options.name.isEmpty ? originalName : options.name }
     /// False for IPAs that are only in the library folder so far.
@@ -204,15 +186,6 @@ struct LibraryApp: Codable, Identifiable, Equatable {
     var daysLeft: Double? {
         guard let e = expires else { return nil }
         return e.timeIntervalSinceNow / 86_400
-    }
-
-    enum Health { case fresh, soon, urgent, expired, unknown }
-    var health: Health {
-        guard let d = daysLeft else { return .unknown }
-        if d <= 0 { return .expired }
-        if d < 1.5 { return .urgent }
-        if d < 3.5 { return .soon }
-        return .fresh
     }
 }
 
@@ -298,13 +271,59 @@ struct ActivityEntry: Codable, Identifiable {
     var ok: Bool
 }
 
-/// A running install or refresh, shown as a progress card.
+/// A queued or running install, refresh or export.
 struct Job: Identifiable, Equatable {
+    enum Kind { case refresh, install, export }
+    static let waiting = "Waiting"
+
     var id: String
     var appId: UUID?
     var title: String
+    var kind = Kind.refresh
     var stage = "Starting"
     var percent = 0.0
+
+    var isWaiting: Bool { stage == Job.waiting }
+
+    /// The engine's stage in the words the app uses.
+    func note(wifi: Bool) -> String {
+        switch stage {
+        case Job.waiting: return "Up next"
+        case "Making room": return "Making room"
+        case let s where s.hasPrefix("Sending to the device"):
+            return wifi ? "Sending to your iPhone, keep it on the same Wi-Fi" : "Sending to your iPhone, keep it plugged in"
+        case "Installing": return "Installing, \(Int(percent))%"
+        case "Saving the signed IPA": return "Saving the file"
+        case "Done": return "Done"
+        default: return "Signing"
+        }
+    }
+}
+
+/// Everything queued since the app was last idle, so the window can say "1 of 2".
+struct Run: Equatable {
+    var total = 0
+    var finished = 0
+    var stopping = false
+    /// Started by the person, rather than by automatic refresh.
+    var byHand = false
+    var done: [UUID] = []
+    var failed: [UUID] = []
+    /// Names that were still waiting when the run was stopped.
+    var left: [String] = []
+}
+
+/// An app about to come off the phone. Nothing is deleted until `deadline`.
+struct Leaving: Identifiable, Equatable {
+    static let seconds = 8.0
+
+    var id = UUID()
+    var name: String
+    var udid: String
+    var bundleId: String
+    /// The app taking its place, when this is a swap.
+    var replacement: String?
+    var deadline = Date().addingTimeInterval(Leaving.seconds)
 }
 
 /// A question from the engine the user has to answer.

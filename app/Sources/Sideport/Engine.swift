@@ -8,6 +8,8 @@ final class Engine {
         var errorDescription: String? { message }
     }
 
+    private static let stoppedMessage = "The engine stopped unexpectedly. Restart Sideport."
+
     var onEvent: (([String: Any]) -> Void)?
     var onLog: ((String) -> Void)?
 
@@ -48,7 +50,7 @@ final class Engine {
             guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
             for line in text.split(separator: "\n") { self?.onLog?(String(line)) }
         }
-        p.terminationHandler = { [weak self] _ in self?.failAll("The engine stopped unexpectedly. Restart Sideport.") }
+        p.terminationHandler = { [weak self] _ in self?.failAll(Engine.stoppedMessage) }
         try p.run()
         process = p
         input = stdin.fileHandleForWriting
@@ -74,7 +76,15 @@ final class Engine {
                 return
             }
             data.append(0x0A)
-            input?.write(data)
+            lock.lock()
+            let input = self.input
+            lock.unlock()
+            // Without this, a call made after the engine has gone would wait forever.
+            guard let input else {
+                resolve(id, .failure(Failure(message: Engine.stoppedMessage)))
+                return
+            }
+            input.write(data)
         }
     }
 
@@ -118,6 +128,7 @@ final class Engine {
 
     private func failAll(_ message: String) {
         lock.lock()
+        input = nil
         let all = pending
         pending.removeAll()
         lock.unlock()

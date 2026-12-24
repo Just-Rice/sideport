@@ -2,13 +2,14 @@ import AppKit
 import Foundation
 import ServiceManagement
 import SQLite3
+import UniformTypeIdentifiers
 import UserNotifications
 
 @MainActor
 final class Store: ObservableObject {
     static let shared = Store()
     /// Sideloaded apps a free Apple ID can have on one phone at a time.
-    static let freeAppLimit = 3
+    nonisolated static let freeAppLimit = 3
 
     @Published var library: [LibraryApp] = []
     @Published var devices: [DeviceInfo] = []
@@ -21,10 +22,36 @@ final class Store: ObservableObject {
     @Published var engineLog: [String] = []
     @Published var engineReady = false
     @Published var engineError: String?
-    @Published var toast: String?
+    @Published var toast: Toast?
     @Published var draft: Draft?
     @Published var deviceApps: [String: [DeviceApp]] = [:]
     @Published var appIdQuota: AppIdQuota?
+    @Published var accountsLoaded = false
+
+    /// What's being worked through now, or nil when idle.
+    @Published var run: Run?
+    /// Names left over from a run the person stopped, until something else happens.
+    @Published var stopped: [String] = []
+    /// Apps counting down to being deleted from the phone. Nothing has happened to them yet.
+    @Published var leaving: [Leaving] = []
+    /// The app whose failure the window is explaining.
+    @Published var trouble: TroubleCase?
+
+    struct Toast: Equatable {
+        var id = UUID()
+        var text: String
+        var undo: (() -> Void)?
+        static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
+    }
+
+    struct TroubleCase: Identifiable, Equatable {
+        var id: UUID { appId }
+        var appId: UUID
+        /// Apps from the same run that did finish.
+        var done: [UUID] = []
+        /// The app that came off to make room, if that had already happened.
+        var swappedOut: String?
+    }
 
     @Published var selectedDeviceUDID: String? {
         didSet { UserDefaults.standard.set(selectedDeviceUDID, forKey: "device") }
@@ -57,7 +84,10 @@ final class Store: ObservableObject {
         }
     }
     @Published var notify: Bool = UserDefaults.standard.object(forKey: "notify") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(notify, forKey: "notify") }
+        didSet {
+            UserDefaults.standard.set(notify, forKey: "notify")
+            if notify { askToNotify() }
+        }
     }
     @Published var certificateMode: String = UserDefaults.standard.string(forKey: "certificateMode") ?? "auto" {
         didSet { UserDefaults.standard.set(certificateMode, forKey: "certificateMode") }
@@ -76,6 +106,11 @@ final class Store: ObservableObject {
     private var timers: [Timer] = []
     private var jobQueue: [() async -> Void] = []
     private var running = false
+    /// Swaps that have been agreed to but not done yet: app in the library to the bundle ID coming off the phone.
+    var swaps: [UUID: (bundleId: String, name: String)] = [:]
+    private var swappedOut: [UUID: String] = [:]
+    /// False for a Store that only holds sample data: no engine, timers, notifications or saving.
+    private let live: Bool
 
     static var dataDir: URL {
         let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Sideport")
@@ -83,7 +118,10 @@ final class Store: ObservableObject {
         return url
     }
 
-    private init() {
+    /// `live: false` makes an empty Store for tests and previews.
+    init(live: Bool = true) {
+        self.live = live
+        guard live else { return }
         selectedDeviceUDID = UserDefaults.standard.string(forKey: "device")
         loadLibrary()
         loadActivity()
@@ -112,7 +150,12 @@ final class Store: ObservableObject {
         timers.append(Timer.scheduledTimer(withTimeInterval: 900, repeats: true) { _ in
             Task { @MainActor in Store.shared.backgroundCheck() }
         })
-        if notify { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
+        if notify { askToNotify() }
+    }
+
+    private func askToNotify() {
+        guard live else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
     // MARK: - Persistence
@@ -128,6 +171,7 @@ final class Store: ObservableObject {
     }
 
     func saveLibrary() {
+        guard live else { return }
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -144,6 +188,7 @@ final class Store: ObservableObject {
     private func log(_ title: String, _ detail: String, ok: Bool) {
         activity.insert(ActivityEntry(title: title, detail: detail, ok: ok), at: 0)
         if activity.count > 300 { activity.removeLast(activity.count - 300) }
+        guard live else { return }
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601
         try? e.encode(activity).write(to: activityURL, options: .atomic)
@@ -154,11 +199,13 @@ final class Store: ObservableObject {
         if engineLog.count > 2000 { engineLog.removeFirst(engineLog.count - 2000) }
     }
 
-    func showToast(_ text: String) {
-        toast = text
+    /// A passing message. With `undo` it stays as long as the countdown for taking an app off the phone.
+    func showToast(_ text: String, undo: (() -> Void)? = nil) {
+        let t = Toast(text: text, undo: undo)
+        toast = t
         Task {
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            if toast == text { toast = nil }
+            try? await Task.sleep(nanoseconds: UInt64((undo == nil ? 4 : Leaving.seconds) * 1_000_000_000))
+            if toast == t { toast = nil }
         }
     }
 
@@ -172,6 +219,14 @@ final class Store: ObservableObject {
             guard let job = e["job"] as? String, let i = jobs.firstIndex(where: { $0.id == job }) else { return }
             jobs[i].stage = e["stage"] as? String ?? jobs[i].stage
             jobs[i].percent = (e["percent"] as? NSNumber)?.doubleValue ?? jobs[i].percent
+        case "replaced":
+            // A swap got as far as taking the old app off, whatever happens to the new one.
+            guard let bundleId = e["bundle_id"] as? String, let udid = e["udid"] as? String else { return }
+            if let job = e["job"] as? String, let appId = jobs.first(where: { $0.id == job })?.appId {
+                swappedOut[appId] = swaps[appId]?.name
+                swaps[appId] = nil
+            }
+            markOffPhone(bundleId: bundleId, udid: udid)
         case "prompt":
             let phones = (e["phones"] as? [[String: Any]] ?? []).map { p in
                 (id: (p["id"] as? NSNumber)?.intValue ?? 0, label: "Phone ending in \(p["last_two"] as? String ?? "??")")
@@ -219,14 +274,99 @@ final class Store: ObservableObject {
         }
     }
 
-    func uninstall(bundleId: String, from udid: String) async {
+    /// Turns on "Show this iPhone when on Wi-Fi" for a phone plugged in by USB, and keeps its pairing, so it can
+    /// be refreshed without the cable from then on.
+    func enableWifi(_ udid: String) async {
+        let name = devices.first { $0.udid == udid }?.name ?? "the phone"
         do {
-            try await engine.call("uninstall", ["udid": udid, "bundle_id": bundleId])
-            log("Removed \(bundleId)", "from \(devices.first { $0.udid == udid }?.name ?? "device")", ok: true)
-            await loadDeviceApps(udid)
+            try await engine.call("enable_wifi", ["udid": udid])
+            log("Turned on Wi-Fi", "for \(name)", ok: true)
+            showToast("Wi-Fi is on. You can unplug \(name) now.")
+            await reloadDevices()
         } catch {
             showToast(error.localizedDescription)
         }
+    }
+
+    /// Deletes the pairing Sideport saved for a phone, so it's no longer reached directly over Wi-Fi.
+    func forgetPairing(_ udid: String) async {
+        let name = devices.first { $0.udid == udid }?.name ?? "the phone"
+        do {
+            try await engine.call("forget_pairing", ["udid": udid])
+            log("Forgot the pairing", "for \(name)", ok: true)
+            showToast("Sideport will only reach \(name) through macOS now.")
+            await reloadDevices()
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Taking apps off the phone
+
+    /// Starts the countdown to deleting an app from a phone. `replacement` goes on in its place.
+    func takeOff(name: String, bundleId: String, from udid: String, replacement: LibraryApp? = nil) {
+        guard !leaving.contains(where: { $0.bundleId == bundleId && $0.udid == udid }) else { return }
+        let item = Leaving(name: name, udid: udid, bundleId: bundleId, replacement: replacement?.displayName)
+        leaving.append(item)
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(Leaving.seconds * 1_000_000_000))
+            // Gone from the list if the person kept it.
+            guard leaving.contains(where: { $0.id == item.id }) else { return }
+            leaving.removeAll { $0.id == item.id }
+            if let replacement {
+                swaps[replacement.id] = (bundleId, name)
+                install(replacement)
+            } else {
+                enqueue { [weak self] in await self?.uninstall(name: name, bundleId: bundleId, from: udid) }
+            }
+        }
+    }
+
+    func keep(_ item: Leaving) {
+        leaving.removeAll { $0.id == item.id }
+        showToast("Kept \(item.name).")
+    }
+
+    private func uninstall(name: String, bundleId: String, from udid: String) async {
+        do {
+            try await engine.call("uninstall", ["udid": udid, "bundle_id": bundleId])
+            markOffPhone(bundleId: bundleId, udid: udid)
+            log("Took \(name) off", "from \(devices.first { $0.udid == udid }?.name ?? "the phone")", ok: true)
+            showToast("\(name) is off the phone.")
+            await loadDeviceApps(udid)
+        } catch {
+            log("\(name) is still on the phone", error.localizedDescription, ok: false)
+            showToast("Couldn't take \(name) off, so it's still on the phone. Check the connection and try again.")
+        }
+    }
+
+    private func markOffPhone(bundleId: String, udid: String) {
+        for i in library.indices where library[i].installedBundleId == bundleId && library[i].deviceUDID == udid {
+            library[i].markOffPhone()
+        }
+        deviceApps[udid]?.removeAll { $0.bundleId == bundleId }
+        saveLibrary()
+    }
+
+    /// True when a free Apple ID has no room for another app on this phone.
+    func isFull(_ udid: String?) -> Bool {
+        guard appIdQuota != nil, let udid, let apps = deviceApps[udid] else { return false }
+        return apps.filter(\.sideloaded).count >= Store.freeAppLimit
+    }
+
+    /// The app that was agreed to come off for this one, if it still has to. Never for an app that's already on
+    /// the phone: it has its own place, and an old choice mustn't take anything off later.
+    func swapTarget(_ app: LibraryApp, on udid: String) -> String? {
+        guard !app.isInstalled, isFull(udid), let old = swaps[app.id]?.bundleId,
+              deviceApps[udid]?.contains(where: { $0.bundleId == old }) == true else { return nil }
+        return old
+    }
+
+    /// What could come off a phone to make room: soonest to stop opening first.
+    func swapChoices(_ udid: String) -> [(app: DeviceApp, ends: Date?)] {
+        (deviceApps[udid] ?? []).filter(\.sideloaded)
+            .map { a in (app: a, ends: library.first { $0.installedBundleId == a.bundleId && $0.deviceUDID == udid }?.expires) }
+            .sorted { ($0.ends ?? .distantFuture) < ($1.ends ?? .distantFuture) }
     }
 
     var currentAccount: AccountInfo? { accounts.first { $0.selected } ?? accounts.first }
@@ -234,6 +374,7 @@ final class Store: ObservableObject {
     func reloadAccounts() async {
         if let list = try? await engine.call("accounts") as? [[String: Any]] {
             accounts = list.map(AccountInfo.init)
+            accountsLoaded = true
         }
     }
 
@@ -256,7 +397,7 @@ final class Store: ObservableObject {
     /// Sideloaded apps on the selected phone (they count against a free Apple ID's 3), or nil before its app list
     /// has been read.
     var sideloadedOnPhone: Int? {
-        guard let udid = selectedDeviceUDID, let apps = deviceApps[udid] else { return nil }
+        guard let udid = selectedDevice?.udid, let apps = deviceApps[udid] else { return nil }
         return apps.filter(\.sideloaded).count
     }
 
@@ -265,8 +406,10 @@ final class Store: ObservableObject {
         accounts = list.map(AccountInfo.init)
         log("Signed in", email, ok: true)
         Task { await reloadQuota() }
-        for i in library.indices where library[i].lastError?.contains("isn't signed in") == true { library[i].lastError = nil }
+        for i in library.indices where library[i].troubleKind == Trouble.Kind.signIn.rawValue { library[i].clearTrouble() }
+        if let t = trouble, library.first(where: { $0.id == t.appId })?.lastError == nil { trouble = nil }
         saveLibrary()
+        backgroundCheck()
     }
 
     func logout(_ email: String) async {
@@ -323,26 +466,37 @@ final class Store: ObservableObject {
         }
     }
 
-    enum Removal { case libraryOnly, alsoFromDevice, alsoTrashIPA }
-
-    func remove(_ app: LibraryApp, _ how: Removal = .libraryOnly) {
+    /// Takes an app out of Sideport's list, and its IPA to the Trash if asked. The copy on the phone isn't touched.
+    func remove(_ app: LibraryApp, trashIPA: Bool = false) {
+        let index = library.firstIndex { $0.id == app.id }
         library.removeAll { $0.id == app.id }
-        hiddenIPAs.insert(standard(app.ipaPath))
+        let path = standard(app.ipaPath)
+        hiddenIPAs.insert(path)
         saveLibrary()
-        switch how {
-        case .libraryOnly:
-            log("Removed \(app.displayName)", "from Sideport", ok: true)
-        case .alsoFromDevice:
-            if let udid = app.deviceUDID, let id = app.installedBundleId {
-                Task { await uninstall(bundleId: id, from: udid) }
+        log("Removed \(app.displayName)", trashIPA ? "and moved its IPA to the Trash" : "from Sideport", ok: true)
+
+        let original = URL(fileURLWithPath: app.ipaPath)
+        var trashed: URL?
+        let undo: () -> Void = { [weak self] in
+            guard let self else { return }
+            if let trashed { try? FileManager.default.moveItem(at: trashed, to: original) }
+            self.hiddenIPAs.remove(path)
+            if !self.library.contains(where: { $0.id == app.id }) {
+                self.library.insert(app, at: min(index ?? self.library.count, self.library.count))
             }
-        case .alsoTrashIPA:
-            if FileManager.default.fileExists(atPath: app.ipaPath) {
-                NSWorkspace.shared.recycle([URL(fileURLWithPath: app.ipaPath)])
-            }
-            log("Removed \(app.displayName)", "and moved its IPA to the Trash", ok: true)
+            self.saveLibrary()
         }
-        showToast("Removed \(app.displayName)")
+        if trashIPA, FileManager.default.fileExists(atPath: app.ipaPath) {
+            var destination: NSURL?
+            do {
+                try FileManager.default.trashItem(at: original, resultingItemURL: &destination)
+                trashed = destination as URL?
+            } catch {
+                showToast("Removed \(app.displayName), but its IPA is still in the folder: \(error.localizedDescription)", undo: undo)
+                return
+            }
+        }
+        showToast("Removed \(app.displayName).", undo: undo)
     }
 
     private func standard(_ path: String) -> String { URL(fileURLWithPath: path).standardizedFileURL.path }
@@ -391,12 +545,73 @@ final class Store: ObservableObject {
 
     var isBusy: Bool { !jobs.isEmpty }
 
+    /// The job being worked on now.
+    var currentJob: Job? { jobs.first { !$0.isWaiting } ?? jobs.first }
+
     /// Queues a sign-and-install (or export). Installs run one at a time, since a phone takes one at a time.
-    func install(_ app: LibraryApp, exportTo: URL? = nil, exportOnly: Bool = false) {
+    func install(_ app: LibraryApp, exportTo: URL? = nil, exportOnly: Bool = false, byHand: Bool = true) {
+        guard !jobs.contains(where: { $0.appId == app.id }) else { return }
+        var app = app
+        if !exportOnly { app.installAfter = nil }
         update(app)
-        let job = Job(id: UUID().uuidString, appId: app.id, title: app.displayName, stage: "Waiting")
+        stopped = []
+        var current = run ?? Run()
+        current.total += 1
+        current.byHand = current.byHand || byHand
+        current.stopping = false
+        run = current
+        let job = Job(id: UUID().uuidString, appId: app.id, title: app.displayName,
+                      kind: exportOnly ? .export : app.isInstalled ? .refresh : .install, stage: Job.waiting)
         jobs.append(job)
-        enqueue { [weak self] in await self?.run(job: job.id, appId: app.id, exportTo: exportTo, exportOnly: exportOnly) }
+        enqueue { [weak self] in await self?.perform(job: job.id, appId: app.id, exportTo: exportTo, exportOnly: exportOnly) }
+    }
+
+    /// Finishes the app being worked on, then stops. Stopping halfway through one could leave it half installed.
+    func stopAfterCurrent() {
+        guard let current = currentJob, run != nil else { return }
+        let waiting = jobs.filter { $0.id != current.id }
+        guard !waiting.isEmpty else { return }
+        run?.stopping = true
+        run?.left = waiting.map(\.title)
+        jobs.removeAll { $0.id != current.id }
+    }
+
+    /// Called as each job ends; wraps up the run after the last one.
+    private func finished(_ job: String, _ appId: UUID, ok: Bool) {
+        jobs.removeAll { $0.id == job }
+        run?.finished += 1
+        if ok { run?.done.append(appId) } else { run?.failed.append(appId) }
+        guard jobs.isEmpty, let ended = run else { return }
+        run = nil
+        stopped = ended.left
+        if ended.byHand {
+            if let first = ended.failed.first {
+                // A retry that failed again keeps showing what had already been done.
+                let before = trouble?.appId == first ? trouble?.done ?? [] : []
+                trouble = TroubleCase(appId: first, done: before + ended.done, swappedOut: swappedOut[first])
+                if live, !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }),
+                   let app = library.first(where: { $0.id == first }), let t = Trouble(app, quota: appIdQuota) {
+                    post(title: t.headline, body: t.nextHead + ".")
+                }
+            }
+        } else {
+            for app in library where ended.failed.contains(app.id) { notifyFailure(app) }
+        }
+        // The phone may already be back by the time a dropped connection is reported.
+        if library.contains(where: { ended.failed.contains($0.id) && $0.retryOnConnect == true }) {
+            Task {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                backgroundCheck()
+            }
+        }
+    }
+
+    /// Queues installing an app once an App ID comes back.
+    func installLater(_ app: LibraryApp, on date: Date) {
+        var app = app
+        app.installAfter = date
+        update(app)
+        showToast("\(app.displayName) goes on \(Dates().long(date)), when your iPhone's around.")
     }
 
     private func enqueue(_ work: @escaping () async -> Void) {
@@ -412,8 +627,12 @@ final class Store: ObservableObject {
         }
     }
 
-    private func run(job: String, appId: UUID, exportTo: URL?, exportOnly: Bool) async {
-        defer { jobs.removeAll { $0.id == job } }
+    private func perform(job: String, appId: UUID, exportTo: URL?, exportOnly: Bool) async {
+        // Taken out of the list by stopAfterCurrent while it was waiting.
+        guard let index = jobs.firstIndex(where: { $0.id == job }) else { return }
+        jobs[index].stage = "Starting"
+        var ok = false
+        defer { finished(job, appId, ok: ok) }
         guard var app = library.first(where: { $0.id == appId }) else { return }
         guard let source = app.sourcePath else {
             fail(&app, "The IPA isn't at \(app.ipaPath) any more. Drop it in again.")
@@ -433,7 +652,7 @@ final class Store: ObservableObject {
         if !exportOnly {
             let udid = app.deviceUDID.flatMap { u in devices.contains { $0.udid == u } ? u : nil } ?? selectedDevice?.udid
             guard let udid else {
-                fail(&app, "No device connected. Plug in your iPhone (or turn on Wi-Fi syncing in Finder).")
+                fail(&app, "No device connected. Plug in your iPhone, or turn on its Wi-Fi under Phones and keep it on the same network.")
                 return
             }
             args["udid"] = udid
@@ -441,6 +660,7 @@ final class Store: ObservableObject {
             app.deviceName = devices.first { $0.udid == udid }?.name ?? app.deviceName
         }
         if let exportTo { args["export"] = exportTo.path }
+        if !exportOnly, let udid = args["udid"] as? String, let old = swapTarget(app, on: udid) { args["replace"] = old }
 
         let started = Date()
         do {
@@ -453,28 +673,57 @@ final class Store: ObservableObject {
                 app.ipaModifiedAtSign = fileDate(source)
                 app.account = args["email"] as? String
             }
-            app.lastError = nil
+            app.clearTrouble()
             if let fresh = try? await inspect(source) {
                 app.version = fresh.version
                 app.originalName = fresh.name
                 app.iconPath = fresh.icon ?? app.iconPath
             }
+            ok = true
+            if !exportOnly {
+                swaps[appId] = nil
+                swappedOut[appId] = nil
+            }
             update(app)
             let secs = Int(Date().timeIntervalSince(started))
             let what = exportOnly ? "Exported" : "Installed"
             log("\(what) \(app.displayName)", "\(app.version) on \(app.deviceName ?? "device") in \(secs)s", ok: true)
-            showToast("\(app.displayName) \(exportOnly ? "exported" : "is ready") ✓")
+            if exportOnly { showToast("Saved \(app.displayName) as a file.") }
             Task { await reloadQuota() }
         } catch {
+            if exportOnly {
+                // Nothing about the copy on the phone changed, so its row shouldn't say it did.
+                ok = true
+                log("Couldn't save \(app.displayName)", error.localizedDescription, ok: false)
+                showToast("Couldn't save \(app.displayName): \(error.localizedDescription)")
+                return
+            }
+            await reloadDevices()
             fail(&app, error.localizedDescription)
         }
     }
 
     private func fail(_ app: inout LibraryApp, _ message: String) {
+        let gone = app.deviceUDID.map { u in !devices.contains { $0.udid == u } } ?? devices.isEmpty
+        let kind = Trouble.Kind(message: message, phoneGone: gone)
         app.lastError = message
+        app.troubleKind = kind.rawValue
+        app.lastFailed = Date()
+        app.failures = (app.failures ?? 0) + 1
+        app.retryOnConnect = kind == .disconnected ? true : nil
         update(app)
-        log("\(app.displayName) failed", message, ok: false)
-        showToast("\(app.displayName): \(message)")
+        log("\(app.displayName) didn't make it over", message, ok: false)
+        if kind == .appIds || kind == .phoneFull { Task { await reloadQuota() } }
+    }
+
+    /// Signs an app and saves it as a file, asking where.
+    func exportWithPanel(_ app: LibraryApp, then done: () -> Void = {}) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "ipa") ?? .data]
+        panel.nameFieldStringValue = "\(app.displayName) (signed).ipa"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        install(app, exportTo: url, exportOnly: true)
+        done()
     }
 
     func fileDate(_ path: String) -> Date? {
@@ -504,44 +753,79 @@ final class Store: ObservableObject {
             }
     }
 
-    func refreshAll(onlyDue: Bool = false) {
-        let due = appsForSelectedDevice.filter { app in
+    /// Installed apps that are running out, expired, or have a newer IPA.
+    var dueApps: [LibraryApp] {
+        appsForSelectedDevice.filter { app in
             guard app.sourcePath != nil, app.isInstalled else { return false }
-            if !onlyDue { return true }
             return (app.daysLeft ?? 0) < refreshWhenDaysLeft || hasNewBuild(app)
         }
-        if due.isEmpty {
-            showToast(onlyDue ? "Nothing needs refreshing yet" : "No apps to refresh")
+    }
+
+    /// The headline and main button for the window and the menu bar.
+    var week: Week {
+        Week(signedIn: !accountsLoaded || !accounts.isEmpty || library.contains { $0.isInstalled && $0.signing != .appleID },
+             connected: selectedDevice != nil,
+             installed: appsForSelectedDevice.filter(\.isInstalled), due: dueApps,
+             job: currentJob, run: run, stopped: stopped)
+    }
+
+    func refreshAll(onlyDue: Bool = false) {
+        let apps = onlyDue ? dueApps : appsForSelectedDevice.filter { $0.sourcePath != nil && $0.isInstalled }
+        if apps.isEmpty {
+            showToast(onlyDue ? "Nothing needs refreshing yet." : "There's nothing on the phone to refresh.")
             return
         }
-        for app in due where !jobs.contains(where: { $0.appId == app.id }) { install(app) }
+        for app in apps { install(app) }
     }
 
     private func backgroundCheck() {
-        guard engineReady, !isBusy else { return }
+        guard live, engineReady, !isBusy else { return }
+        // Something the person started and the phone dropped out of: finish it, whatever the automatic setting.
+        var due = library.filter { $0.retryOnConnect == true && isConnected($0) && $0.sourcePath != nil && $0.canRetry() }
         if autoRefresh {
             // Only apps that are still signed: an expired one has probably been dropped, and a free Apple ID
             // can only have 3 apps active on a device, so reviving it could just fail. Those are refreshed by hand.
-            let due = library.filter { app in
-                guard app.autoRefresh, isConnected(app), app.sourcePath != nil, app.lastError == nil, let days = app.daysLeft else { return false }
-                return days > 0 && days < refreshWhenDaysLeft
+            due += library.filter { app in
+                guard app.autoRefresh, isConnected(app), app.sourcePath != nil, app.canRetry(), let days = app.daysLeft else { return false }
+                return days > 0 && days < refreshWhenDaysLeft && app.retryOnConnect != true
             }
-            for app in due { install(app) }
         }
+        for app in due { install(app, byHand: trouble?.appId == app.id) }
+        for app in library where app.installAfter.map({ $0 <= Date() }) == true && isConnected(app) { installNow(app) }
         if notify {
-            let expiring = library.filter { ($0.daysLeft ?? 99) < 1 && ($0.daysLeft ?? 0) > 0 }
-            for app in expiring { notifyOnce(app) }
+            for app in library where (0.000_1..<1).contains(app.daysLeft ?? 99) { notifyExpiry(app) }
         }
     }
 
-    private func notifyOnce(_ app: LibraryApp) {
-        let key = "notified-\(app.id)-\(app.expires?.timeIntervalSince1970 ?? 0)"
-        guard !UserDefaults.standard.bool(forKey: key) else { return }
-        UserDefaults.standard.set(true, forKey: key)
+    /// An app that was waiting for an App ID. If it needs something taken off first, that's the person's choice.
+    private func installNow(_ app: LibraryApp) {
+        guard isFull(app.deviceUDID ?? selectedDevice?.udid) else { return install(app, byHand: false) }
+        post(once: "room-\(app.id)-\(app.installAfter?.timeIntervalSince1970 ?? 0)", title: "\(app.displayName) can go on now",
+               body: "The phone's full, so open Sideport and pick what makes room.")
+    }
+
+    private func notifyExpiry(_ app: LibraryApp) {
+        guard let notice = Week.notice(app, automatic: autoRefresh) else { return }
+        post(once: "notified-\(app.id)-\(app.expires?.timeIntervalSince1970 ?? 0)", title: notice.title, body: notice.body)
+    }
+
+    /// Automatic refresh failed. A dropped connection sorts itself out; anything else is worth saying once.
+    private func notifyFailure(_ app: LibraryApp) {
+        guard let t = Trouble(app, quota: appIdQuota), t.kind.needsPerson || (t.kind == .other && app.failures == 3) else { return }
+        post(once: "failed-\(app.id)-\(t.kind.rawValue)-\(app.expires?.timeIntervalSince1970 ?? 0)", title: t.headline, body: t.nextHead + ".")
+    }
+
+    /// Sends a notification. One with a key is only ever sent once.
+    private func post(once key: String? = nil, title: String, body: String) {
+        guard live, notify else { return }
+        if let key {
+            guard !UserDefaults.standard.bool(forKey: key) else { return }
+            UserDefaults.standard.set(true, forKey: key)
+        }
         let c = UNMutableNotificationContent()
-        c.title = "\(app.displayName) expires soon"
-        c.body = "Connect your \(app.deviceName ?? "iPhone") and Sideport will refresh it."
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: key, content: c, trigger: nil))
+        c.title = title
+        c.body = body
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: key ?? UUID().uuidString, content: c, trigger: nil))
     }
 
     // MARK: - Import from Sideloadly
@@ -557,7 +841,7 @@ final class Store: ObservableObject {
     func importSideloadly() async {
         var db: OpaquePointer?
         guard sqlite3_open_v2(sideloadlyDatabase.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            showToast("Couldn't open Sideloadly's database")
+            showToast("Couldn't open Sideloadly's list of apps.")
             return
         }
         defer { sqlite3_close(db) }
@@ -603,6 +887,6 @@ final class Store: ObservableObject {
         }
         saveLibrary()
         log("Imported from Sideloadly", "\(added) app\(added == 1 ? "" : "s")", ok: true)
-        showToast(added == 0 ? "Everything from Sideloadly is already here" : "Imported \(added) app\(added == 1 ? "" : "s") from Sideloadly")
+        showToast(added == 0 ? "Everything from Sideloadly is already here." : "Brought over \(added) app\(added == 1 ? "" : "s") from Sideloadly.")
     }
 }

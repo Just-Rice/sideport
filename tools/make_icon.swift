@@ -1,4 +1,4 @@
-// Draws Sideport's app icon: a refresh ring around a phone, on a blue-violet rounded square.
+// Draws Sideport's app icon: three bars that end on different days, the soonest in orange, on white.
 // Usage: swift make_icon.swift <out.iconset>
 import AppKit
 
@@ -14,35 +14,20 @@ func draw(_ px: Int) -> Data {
     let inset = s * 0.1
     let rect = NSRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
     let shape = NSBezierPath(roundedRect: rect, xRadius: rect.width * 0.225, yRadius: rect.width * 0.225)
-    NSGradient(colors: [NSColor(red: 0.36, green: 0.42, blue: 1, alpha: 1), NSColor(red: 0.58, green: 0.27, blue: 0.95, alpha: 1)])!
-        .draw(in: shape, angle: -60)
-    // Refresh ring.
-    let c = NSPoint(x: s / 2, y: s / 2)
-    let ring = NSBezierPath()
-    ring.appendArc(withCenter: c, radius: rect.width * 0.3, startAngle: 120, endAngle: 420)
-    ring.lineWidth = rect.width * 0.06
-    ring.lineCapStyle = .round
-    NSColor.white.withAlphaComponent(0.95).setStroke()
-    ring.stroke()
-    // Arrow head at the ring's end.
-    let a = (420.0 - 360.0) * .pi / 180, r = rect.width * 0.3
-    let tip = NSPoint(x: c.x + r * cos(a), y: c.y + r * sin(a))
-    let head = NSBezierPath()
-    let h = rect.width * 0.09
-    head.move(to: NSPoint(x: tip.x - h * 0.9, y: tip.y + h * 0.2))
-    head.line(to: NSPoint(x: tip.x + h * 0.45, y: tip.y + h * 0.75))
-    head.line(to: NSPoint(x: tip.x + h * 0.35, y: tip.y - h * 0.75))
-    head.close()
     NSColor.white.setFill()
-    head.fill()
-    // Phone.
-    let pw = rect.width * 0.24, ph = rect.width * 0.38
-    let phone = NSBezierPath(roundedRect: NSRect(x: c.x - pw / 2, y: c.y - ph / 2, width: pw, height: ph), xRadius: pw * 0.2, yRadius: pw * 0.2)
-    NSColor.white.setFill()
-    phone.fill()
-    let screen = NSBezierPath(roundedRect: NSRect(x: c.x - pw / 2 + pw * 0.12, y: c.y - ph / 2 + ph * 0.1, width: pw * 0.76, height: ph * 0.8), xRadius: pw * 0.1, yRadius: pw * 0.1)
-    NSColor(red: 0.45, green: 0.35, blue: 0.98, alpha: 1).setFill()
-    screen.fill()
+    shape.fill()
+    // Bars start at the left edge, square there and round where they end. Soonest on top.
+    shape.addClip()
+    let height = rect.width * 0.14, gap = rect.width * 0.065, radius = height * 0.3
+    let bottom = rect.midY - (height * 3 + gap * 2) / 2
+    let ink = NSColor(srgbRed: 0x11 / 255, green: 0x11 / 255, blue: 0x11 / 255, alpha: 1)
+    let hot = NSColor(srgbRed: 0xC9 / 255, green: 0x34 / 255, blue: 0, alpha: 1)
+    for (i, bar) in [(0.82, ink), (0.6, ink), (0.34, hot)].enumerated() {
+        let y = bottom + CGFloat(i) * (height + gap)
+        bar.1.setFill()
+        NSBezierPath(roundedRect: NSRect(x: rect.minX - radius * 2, y: y, width: rect.width * bar.0 + radius * 2, height: height),
+                     xRadius: radius, yRadius: radius).fill()
+    }
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!
 }

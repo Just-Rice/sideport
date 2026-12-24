@@ -2,7 +2,9 @@
 
 A Mac app for sideloading IPAs onto an iPhone with your Apple ID and keeping them signed.
 
-Open it, check the rings, press **Refresh All**. That's the whole weekly routine.
+Every app is a bar that ends on the day it stops opening. Orange ones need doing. Press **Refresh**, and that's the week sorted.
+
+![The week: each app is a bar ending on the day it stops opening](docs/week.jpg)
 
 ## Download
 
@@ -14,27 +16,33 @@ Sideport isn't notarized, so macOS blocks it the first time. Right-click the app
 xattr -dr com.apple.quarantine /Applications/Sideport.app
 ```
 
-You need your phone connected by USB the first time so it can be paired. After that it also works over Wi-Fi if you've turned on "Show this iPhone when on Wi-Fi" in Finder. Developer Mode has to be on (Settings → Privacy & Security → Developer Mode), which iOS asks for after the first install.
+You need your phone connected by USB the first time so it can be paired (iOS only pairs over a cable). Then click the phone's name at the top, choose **Phones and What's on Them**, press **Turn on Wi-Fi** and unplug it: from then on Sideport installs and refreshes over Wi-Fi whenever the phone is on the same network. Developer Mode has to be on (Settings → Privacy & Security → Developer Mode), which iOS asks for after the first install.
 
 Your Apple ID password only goes to Apple. Sideport stores the login token and signing key in `~/Library/Application Support/Sideport` on your Mac. Using a spare Apple ID for sideloading is a good idea anyway.
 
 ## What it does
 
-- **Library of your apps.** Every app you've sideloaded, with a ring showing how many of its 7 days are left. Expired and nearly-expired apps sort to the top.
-- **Refresh All** (⇧⌘R) re-signs and reinstalls everything on the connected phone, one after another. **Refresh What's Due** (⌘R) only does the ones running out or with a new IPA.
+- **The week.** Every app on the phone as a bar across the next 7 days, ending on the day it stops opening. A paid account's apps last a year, so when they're all signed for that long it shows 12 months instead.
+- **One button.** **Refresh 2** (⌘R) does what's running out or has a newer IPA, one app after another. **Stop after this app** (⌘.) finishes the current one and leaves the rest. **Refresh All** (⇧⌘R) does everything on the phone.
+- **The menu bar panel** shows the same week and the same button, with the number of apps to refresh next to the icon.
 - **Keeps your app data.** A refresh reuses the bundle ID already on the phone, so the app is replaced in place and keeps its saves.
-- **Automatic refresh.** With the phone connected (USB or Wi-Fi) and Sideport running (it stays in the menu bar), apps under 2 days left are refreshed on their own. You get a notification when one is about to expire.
-- **New builds.** IPAs in `~/IPAs` that aren't in the library show up for one-click adding, and an app whose IPA changed gets a "New build" badge.
+- **Refreshes on its own.** With the phone around (USB or Wi-Fi) and Sideport in the menu bar, apps under 2 days left are refreshed without you. If one fails it's tried again, less often each time, and if the phone drops out partway the app finishes when it's back. You hear about it the day before an app stops opening, or when it needs you to do something.
+- **Says what went wrong.** When an app doesn't make it over, Sideport says what's safe, what happens next and how to try again. **Copy details** has the full error.
+- **Undo.** Taking an app off the phone counts down 8 seconds first, with a button to keep it. Removing one from Sideport can be undone too.
+- **Free Apple ID limits, in one place.** How many of the 3 apps and 10 weekly App IDs you've used. With 3 apps on the phone, installing another asks which one makes room, and the old one only comes off once the new one is signed. With no App IDs left, Sideport can install it the day one comes back.
+- **No cable needed after the first time.** **Turn on Wi-Fi** switches on the phone's Wi-Fi connections (no trip to Finder). Sideport also keeps the phone's pairing, so when macOS loses track of it on Wi-Fi, Sideport connects to it directly, finding it with Bonjour if its IP address changed. **Forget pairing** deletes the saved pairing.
+- **Your IPA folder.** Every IPA in `~/IPAs` that isn't on the phone is listed under the week, ready to install. An app whose IPA changed says so on its bar.
 - **Customise each app**, saved and repeated on every refresh:
-  - name, icon (drop any image on the preview), bundle ID, version
+  - name, icon (drop any image on it), bundle ID (automatic, with your team ID added, or the app's own), version
   - remove device restrictions, lower or set the minimum iOS, 120 Hz ProMotion, Game Mode, iPad full screen, Liquid Glass, remove URL schemes
   - show the app's documents in the Files app
   - remove app extensions and the Watch app (each one costs a free account an App ID)
-  - inject tweaks (.deb, .dylib, .framework) with ElleKit, replace files inside the app
-- **Signing:** your Apple ID (free or paid), your own certificate and provisioning profile, or ad-hoc for TrollStore and jailbroken phones. Any of them can export a signed IPA instead of installing.
+  - inject tweaks (.deb, .dylib, .framework) with ElleKit, your own Cydia Substrate, or no loader at all; replace files inside the app
+  - allow debugging (get-task-allow) for emulators that need JIT. Apple ID signing always includes it; for ad-hoc signing it's a switch
+- **Signing:** your Apple ID (free or paid), your own certificate and provisioning profile, or ad-hoc for TrollStore and jailbroken phones. Any of them can save a signed IPA as a file instead of installing.
 - **Apple ID page:** sign in with two-factor (device code or text message), see and delete App IDs, see and revoke certificates.
-- **Devices page:** every connected phone, what's installed on it, and delete apps from it.
-- **Moving from Sideloadly:** **Import from Sideloadly** brings in every app Sideloadly installed, with its custom name and bundle ID. Sideport signs with Sideloadly's existing certificate while it's still valid, so nothing gets revoked and apps you installed with Sideloadly keep working.
+- **Phones page:** every connected phone, what's installed on it, and take apps off it.
+- **Moving from Sideloadly:** **Bring Apps Over from Sideloadly** (Apps menu) brings in every app Sideloadly installed, with its custom name and bundle ID. Sideport signs with Sideloadly's existing certificate while it's still valid, so nothing gets revoked and apps you installed with Sideloadly keep working.
 - Double-click an IPA in Finder, or drop it on the window or the Dock icon, to install it.
 
 ## Building
@@ -46,6 +54,8 @@ Needs Xcode (15 or later) and Rust (`brew install rust`).
 ./build.sh --install   # and copies it to ~/Applications
 ./build.sh --release   # universal build zipped for a release (needs rustup with both macOS targets)
 ```
+
+`cd app && swift test` runs the app's tests, and `SIDEPORT_SHOTS=<folder> swift test` also saves a picture of each screen with made-up apps. GitHub runs both on every pull request.
 
 `engine/` is the part that talks to Apple and the phone (Rust). `app/` is the Mac app (SwiftUI). The app runs the engine in the background and talks to it over stdin and stdout.
 

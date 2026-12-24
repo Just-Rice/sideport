@@ -6,25 +6,24 @@ struct SideportApp: App {
     @StateObject private var store = Store.shared
 
     var body: some Scene {
-        WindowGroup("Sideport") {
+        WindowGroup("Sideport", id: "main") {
             RootView().environmentObject(store)
                 .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                 .onOpenURL { url in if url.pathExtension.lowercased() == "ipa" { store.add(url: url) } }
         }
         .handlesExternalEvents(matching: ["*"])
-        .defaultSize(width: 1080, height: 720)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1120, height: 800)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Add IPA…") {
-                    for url in pickFiles(types: ["ipa"], multiple: true) { store.add(url: url) }
-                }
-                .keyboardShortcut("o")
+                Button("Add an App\u{2026}") { chooseIPAs(store) }.keyboardShortcut("o")
             }
             CommandMenu("Apps") {
-                Button("Refresh All") { store.refreshAll() }.keyboardShortcut("r", modifiers: [.command, .shift])
                 Button("Refresh What's Due") { store.refreshAll(onlyDue: true) }.keyboardShortcut("r")
+                Button("Refresh All") { store.refreshAll() }.keyboardShortcut("r", modifiers: [.command, .shift])
+                Button("Stop After This App") { store.stopAfterCurrent() }.keyboardShortcut(".").disabled(store.jobs.count < 2)
                 Divider()
-                Button("Import from Sideloadly") { Task { await store.importSideloadly() } }.disabled(!store.canImportSideloadly)
+                Button("Bring Apps Over from Sideloadly") { Task { await store.importSideloadly() } }.disabled(!store.canImportSideloadly)
             }
         }
 
@@ -33,12 +32,21 @@ struct SideportApp: App {
         }
 
         MenuBarExtra {
-            MenuBarContent().environmentObject(store)
+            MenuBarPanel().environmentObject(store)
         } label: {
-            Image(systemName: store.isBusy ? "arrow.triangle.2.circlepath" : "app.badge.checkmark")
+            HStack {
+                Image(nsImage: MenuBarGlyph.image)
+                if !store.dueApps.isEmpty { Text("\(store.dueApps.count)") }
+            }
+            .accessibilityLabel("Sideport, \(store.week.headline)")
         }
         .menuBarExtraStyle(.window)
     }
+}
+
+@MainActor
+func chooseIPAs(_ store: Store) {
+    for url in pickFiles(types: ["ipa"], multiple: true) { store.add(url: url) }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -59,61 +67,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-enum Page: String, CaseIterable, Identifiable {
-    case library = "Apps", devices = "Devices", account = "Apple ID", activity = "Activity"
-    var id: String { rawValue }
-    var symbol: String {
-        switch self {
-        case .library: return "square.grid.2x2.fill"
-        case .devices: return "iphone"
-        case .account: return "person.crop.circle"
-        case .activity: return "clock.arrow.circlepath"
-        }
-    }
-}
+enum Page { case week, phones, account, history }
 
+/// The window: one header that never moves, and the page under it.
 struct RootView: View {
     @EnvironmentObject var store: Store
-    @State private var page: Page? = Page(rawValue: UserDefaults.standard.string(forKey: "page") ?? "") ?? .library
+    @State var page = Page.week
+    @State private var signingIn = false
+    @State private var dropping = false
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        NavigationSplitView {
-            // Plain buttons rather than List selection, which didn't respond to clicks here.
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Page.allCases) { p in
-                    SidebarRow(page: p, selected: (page ?? .library) == p, badge: badge(p)) { page = p }
+        VStack(spacing: 0) {
+            Header(page: $page)
+            ForEach(store.leaving) { item in
+                VStack(spacing: 24) {
+                    LeavingNotice(item: item)
+                    Rule(strong: true)
                 }
-                Spacer()
+                .padding(.horizontal, Look.margin)
+                .padding(.vertical, 12)
+                .transition(.opacity)
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200)
-            .safeAreaInset(edge: .bottom) { sidebarFooter }
-        } detail: {
-            ZStack(alignment: .bottomTrailing) {
-                switch page ?? .library {
-                case .library: LibraryView()
-                case .devices: DevicesView()
-                case .account: AccountView()
-                case .activity: ActivityView()
-                }
-                JobsPanel()
-            }
-            .animation(.spring(response: 0.35), value: store.jobs)
-            .overlay(alignment: .top) {
-                if let toast = store.toast {
-                    Text(toast)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.regularMaterial, in: Capsule())
-                        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
-                        .padding(.top, 12)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+            Group {
+                switch page {
+                case .week: WeekView(signingIn: $signingIn)
+                case .phones: PhonesView()
+                case .account: AccountView(signingIn: $signingIn)
+                case .history: HistoryView()
                 }
             }
-            .animation(.spring(response: 0.3), value: store.toast)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(minWidth: 860, minHeight: 600)
+        .background(Look.paper)
+        .ignoresSafeArea(.container, edges: .top)
+        .overlay(alignment: .bottom) { ToastView() }
+        .overlay {
+            if dropping { Rectangle().strokeBorder(Look.hot, lineWidth: 6).ignoresSafeArea().allowsHitTesting(false) }
+        }
+        .animation(still ? nil : .spring(response: 0.4, dampingFraction: 0.9), value: store.leaving)
+        .onDrop(of: [.fileURL], isTargeted: $dropping) { drop($0) }
         .sheet(item: $store.draft) { d in InstallSheet(draft: d).environmentObject(store) }
+        .sheet(item: trouble) { t in TroubleView(item: t, signIn: { signingIn = true }).environmentObject(store) }
+        .sheet(isPresented: $signingIn) { LoginSheet().environmentObject(store) }
         .sheet(item: Binding(get: { store.signingIn && store.prompt?.kind == "two_factor" ? nil : store.prompt },
                              set: { if $0 == nil && !store.signingIn { store.prompt = nil } })) { p in
             PromptSheet(prompt: p).environmentObject(store)
@@ -125,126 +122,203 @@ struct RootView: View {
         }
     }
 
-    private func badge(_ p: Page) -> Int {
-        switch p {
-        case .library: return store.library.filter { $0.health == .expired || $0.health == .urgent }.count
-        case .devices: return store.devices.count
-        default: return 0
-        }
+    /// Waits for any other sheet to close, since a window shows one at a time.
+    private var trouble: Binding<Store.TroubleCase?> {
+        Binding(get: { store.draft == nil && !signingIn && store.prompt == nil ? store.trouble : nil },
+                set: { if $0 == nil && store.prompt == nil { store.trouble = nil } })
     }
 
-    private var sidebarFooter: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if let quota = store.appIdQuota { limits(quota) }
-            HStack(spacing: 8) {
-                Circle().fill(store.engineReady ? Color.green : Color.orange).frame(width: 7, height: 7)
-                Text(store.currentAccount?.email ?? "Not signed in").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-            }
-        }
-        .padding(12)
-    }
-
-    // A free Apple ID's two limits: 3 sideloaded apps on a phone at once, and 10 new App IDs a week.
-    @ViewBuilder private func limits(_ quota: AppIdQuota) -> some View {
-        if let used = store.sideloadedOnPhone {
-            let free = max(0, Store.freeAppLimit - used)
-            limitLine("square.stack.3d.up", free == 1 ? "1 app slot free" : "\(free) app slots free", warn: free == 0,
-                      help: "A free Apple ID can have \(Store.freeAppLimit) sideloaded apps on a phone at once (\(used) now). Delete one from the phone to make room.")
-        }
-        let help = "Each new app, and each app extension it keeps, uses one of \(quota.max) App IDs, which come back 7 days after they were made. Refreshing an app you already have doesn't use one."
-        limitLine("number", quota.available == 1 ? "1 App ID left" : "\(quota.available) App IDs left", warn: quota.available <= 2, help: help)
-        if let back = nextBack(quota) {
-            Text(back).font(.system(size: 10)).foregroundStyle(.tertiary).padding(.leading, 21).padding(.top, -4).help(help)
-        }
-    }
-
-    private func nextBack(_ quota: AppIdQuota) -> String? {
-        guard quota.available < quota.max, let next = quota.nextFree else { return nil }
-        let days = Int((next.timeIntervalSinceNow / 86400).rounded(.up))
-        return days <= 0 ? "next one back today" : days == 1 ? "next one back tomorrow" : "next one back in \(days) days"
-    }
-
-    private func limitLine(_ icon: String, _ text: String, warn: Bool, help: String) -> some View {
-        Label(text, systemImage: warn ? "exclamationmark.triangle.fill" : icon)
-            .font(.system(size: 11))
-            .foregroundStyle(warn ? Color.orange : Color.secondary)
-            .lineLimit(1)
-            .help(help)
-    }
-}
-
-struct SidebarRow: View {
-    var page: Page
-    var selected: Bool
-    var badge: Int
-    var action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                Image(systemName: page.symbol)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(selected ? Color.white : Color.accentColor)
-                    .frame(width: 18)
-                Text(page.rawValue).font(.system(size: 13, weight: selected ? .semibold : .regular))
-                Spacer()
-                if badge > 0 {
-                    Text("\(badge)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
-                        .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background((selected ? Color.white : Color.primary).opacity(0.18), in: Capsule())
-                }
-            }
-            .foregroundStyle(selected ? Color.white : Color.primary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(selected ? Color.accentColor : Color.primary.opacity(hovering ? 0.07 : 0))
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-    }
-}
-
-/// The menu bar window: what expires next and one-click refresh.
-struct MenuBarContent: View {
-    @EnvironmentObject var store: Store
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Sideport").font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Text(store.selectedDevice?.name ?? "No device").font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            ForEach(store.appsForSelectedDevice.prefix(8)) { app in
-                HStack(spacing: 10) {
-                    AppIcon(path: app.shownIcon, size: 26, name: app.displayName)
-                    Text(app.displayName).font(.system(size: 12)).lineLimit(1)
-                    Spacer()
-                    if let job = store.jobs.first(where: { $0.appId == app.id }) {
-                        Text("\(Int(job.percent))%").font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+    private func drop(_ providers: [NSItemProvider]) -> Bool {
+        for provider in providers {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url else { return }
+                Task { @MainActor in
+                    if url.pathExtension.lowercased() == "ipa" {
+                        store.add(url: url)
                     } else {
-                        Text(app.daysLeft.map { $0 <= 0 ? "Expired" : "\(Int($0))d" } ?? "—")
-                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(app.health.color)
+                        store.showToast("\(url.lastPathComponent) isn't an IPA, so Sideport can't install it.")
                     }
                 }
             }
-            Divider()
-            HStack {
-                Button("Refresh All") { store.refreshAll() }.buttonStyle(PrimaryButtonStyle()).disabled(store.selectedDevice == nil)
-                Spacer()
-                Button("Open Sideport") {
-                    NSApp.activate(ignoringOtherApps: true)
-                    NSApp.windows.first { $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
+        }
+        return !providers.isEmpty
+    }
+}
+
+struct Header: View {
+    @EnvironmentObject var store: Store
+    @Binding var page: Page
+
+    var body: some View {
+        HStack(spacing: 26) {
+            tab("Sideport", .week).help("Back to the week")
+            Spacer()
+            PhoneMenu(page: $page)
+            Button("Add an app") { chooseIPAs(store) }.buttonStyle(TextButton())
+            tab("Apple ID", .account)
+            tab("History", .history)
+        }
+        // Clears the window's close, minimise and zoom buttons, which sit over the top left corner.
+        .padding(.top, 30)
+        .padding(.bottom, 14)
+        .padding(.horizontal, Look.margin)
+    }
+
+    private func tab(_ title: String, _ to: Page) -> some View {
+        Button(title) { page = to }
+            .buttonStyle(TextButton())
+            .overlay(alignment: .bottom) {
+                if page == to && to != .week { Rectangle().fill(Look.ink).frame(height: 2) }
+            }
+            .accessibilityAddTraits(page == to ? .isSelected : [])
+    }
+}
+
+/// Which phone Sideport is working with, and how it's connected.
+struct PhoneMenu: View {
+    @EnvironmentObject var store: Store
+    @Binding var page: Page
+
+    var body: some View {
+        Menu {
+            ForEach(store.devices) { d in
+                Button {
+                    store.selectedDeviceUDID = d.udid
+                } label: {
+                    if d.udid == store.selectedDevice?.udid { Label(d.where, systemImage: "checkmark") } else { Text(d.where) }
                 }
             }
+            if !store.devices.isEmpty { Divider() }
+            Button("Phones and What's on Them") { page = .phones }
+        } label: {
+            Text(store.selectedDevice?.where ?? "No iPhone connected").font(.system(size: 14)).lineLimit(1)
         }
-        .padding(14)
-        .frame(width: 300)
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+}
+
+extension DeviceInfo {
+    /// "Sam's iPhone, on USB"
+    var `where`: String { "\(name), on \(wifi ? "Wi-Fi" : "USB")" }
+}
+
+struct ToastView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        ZStack {
+            if let toast = store.toast {
+                HStack(spacing: 18) {
+                    Text(toast.text).font(.system(size: 14, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                    if let undo = toast.undo {
+                        Button("Undo") {
+                            undo()
+                            store.toast = nil
+                        }
+                        .buttonStyle(TextButton(color: Look.onInk))
+                        .underline()
+                    }
+                }
+                .foregroundStyle(Look.onInk)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .frame(minHeight: 44)
+                .background(Look.ink, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .frame(maxWidth: 620)
+                .padding(.bottom, 24)
+                .transition(still ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: store.toast)
+    }
+}
+
+// MARK: - Menu bar
+
+/// Three bars of different lengths, the app's own picture, as a template image so macOS colours it.
+enum MenuBarGlyph {
+    static let image: NSImage = {
+        let image = NSImage(size: NSSize(width: 18, height: 16), flipped: true) { _ in
+            NSColor.black.setFill()
+            for (i, width) in [7.0, 12.0, 16.0].enumerated() {
+                let bar = EndBar(radius: 1.5).path(in: CGRect(x: 1, y: 1.5 + Double(i) * 5, width: width, height: 3))
+                let context = NSGraphicsContext.current?.cgContext
+                context?.addPath(bar.cgPath)
+                context?.fillPath()
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
+}
+
+/// The panel under the menu bar icon: the week at a glance, and the one thing to do about it.
+struct MenuBarPanel: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        let week = store.week
+        let shown = store.appsForSelectedDevice.filter(\.isInstalled)
+        let timeline = Timeline(apps: shown)
+        VStack(alignment: .leading, spacing: 18) {
+            Text(shown.isEmpty && week.job == nil && week.signedIn ? "Nothing on your phone yet." : week.headline).headline(24)
+            if !shown.isEmpty {
+                VStack(spacing: 12) {
+                    ForEach(shown.prefix(6)) { app in row(app, timeline) }
+                }
+                if shown.count > 6 {
+                    Text("and \(shown.count - 6) more").font(.system(size: 13)).foregroundStyle(Look.quiet)
+                }
+            }
+            if let item = store.leaving.first {
+                HStack {
+                    Text("\(item.name) is about to come off").font(.system(size: 13)).foregroundStyle(Look.ink)
+                    Spacer()
+                    Button("Keep it") { store.keep(item) }.buttonStyle(TextButton())
+                }
+            }
+            HStack(spacing: 10) {
+                WeekButton(action: week.action, signIn: open, height: 40, fill: true)
+                Button("Open", action: open).buttonStyle(BigButton(kind: .outline, height: 40))
+            }
+        }
+        .padding(20)
+        .frame(width: 340)
+        .background(Look.paper)
+    }
+
+    private func row(_ app: LibraryApp, _ timeline: Timeline) -> some View {
+        let job = store.jobs.first { $0.appId == app.id }
+        let newBuild = store.hasNewBuild(app)
+        let note = Week.note(app, newBuild: newBuild, dueWithin: store.refreshWhenDaysLeft)
+        let hot = job != nil || note.hot
+        let left = app.daysLeft ?? 0
+        let text = job.map { $0.isWaiting ? "Up next" : $0.stage == "Installing" ? "\(Int($0.percent))%" : "Working" }
+            ?? (app.lastError != nil ? "Didn't work" : left <= 0 ? "Stopped" : newBuild && left >= store.refreshWhenDaysLeft ? "New build" : Dates().short(app.expires!))
+        return HStack(spacing: 12) {
+            Text(app.displayName).font(.system(size: 14, weight: .semibold)).foregroundStyle(Look.ink).frame(width: 84, alignment: .leading)
+            GeometryReader { g in
+                EndBar(radius: 4).fill(hot ? Look.hot : Look.ink).frame(width: max(3, g.size.width * timeline.reach(app.expires)))
+            }
+            .frame(height: 14)
+            Text(text).font(.system(size: 13)).foregroundStyle(hot ? Look.hotInk : Look.quiet).frame(width: 72, alignment: .trailing).monospacedDigit()
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(app.displayName). \(job?.note(wifi: store.selectedDevice?.wifi == true) ?? note.text)")
+    }
+
+    private func open() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.windows.first(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
+            window.deminiaturize(nil)
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow(id: "main")
+        }
     }
 }

@@ -32,7 +32,7 @@ rm -rf $APP
 mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
 cp $BIN $APP/Contents/MacOS/Sideport
 cp $ENGINE $APP/Contents/Resources/sideport-engine
-if [[ ! -f $HERE/build/AppIcon.icns ]]; then
+if [[ ! -f $HERE/build/AppIcon.icns || $HERE/tools/make_icon.swift -nt $HERE/build/AppIcon.icns ]]; then
   swift $HERE/tools/make_icon.swift $HERE/build/AppIcon.iconset
   iconutil -c icns $HERE/build/AppIcon.iconset -o $HERE/build/AppIcon.icns
 fi

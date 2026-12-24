@@ -182,7 +182,7 @@ dependencies = [
 [[package]]
 name = "apple-codesign"
 version = "0.29.0"
-source = "git+https://github.com/claration/Impactor?rev=b13d99559febd63e3710dfdd0ef8cdd78d10ae13#b13d99559febd63e3710dfdd0ef8cdd78d10ae13"
+source = "git+https://github.com/claration/Impactor?rev=2ba32ea43246bd4db0265eb3120d3c72e39f5b22#2ba32ea43246bd4db0265eb3120d3c72e39f5b22"
 dependencies = [
  "anyhow",
  "apple-bundles",
@@ -1226,8 +1226,8 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "decompress"
-version = "2.7.2"
-source = "git+https://github.com/claration/Impactor?rev=b13d99559febd63e3710dfdd0ef8cdd78d10ae13#b13d99559febd63e3710dfdd0ef8cdd78d10ae13"
+version = "2.7.3"
+source = "git+https://github.com/claration/Impactor?rev=2ba32ea43246bd4db0265eb3120d3c72e39f5b22#2ba32ea43246bd4db0265eb3120d3c72e39f5b22"
 dependencies = [
  "ar",
  "bzip2 0.6.1",
@@ -1679,6 +1679,17 @@ dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
  "zlib-rs",
+]
+
+[[package]]
+name = "flume"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e139bc46ca777eb5efaf62df0ab8cc5fd400866427e56c68b22e414e53bd3be"
+dependencies = [
+ "futures-core",
+ "futures-sink",
+ "spin",
 ]
 
 [[package]]
@@ -2322,6 +2333,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "if-addrs"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0a05c691e1fae256cf7013d99dad472dc52d5543322761f83ec8d47eab40d2b"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2695,6 +2716,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "mdns-sd"
+version = "0.22.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9aaf7ecb589a3bb5e9642c3e5f79e1e54a8ea8c1c48bc9975c39d77fa640764c"
+dependencies = [
+ "fastrand",
+ "flume",
+ "if-addrs",
+ "log",
+ "mio",
+ "socket-pktinfo",
+ "socket2",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2768,6 +2804,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3985fc02ff53bf86ee"
 dependencies = [
  "libc",
+ "log",
  "wasi",
  "windows-sys 0.61.2",
 ]
@@ -2959,8 +2996,8 @@ dependencies = [
 
 [[package]]
 name = "omnisette"
-version = "2.7.2"
-source = "git+https://github.com/claration/Impactor?rev=b13d99559febd63e3710dfdd0ef8cdd78d10ae13#b13d99559febd63e3710dfdd0ef8cdd78d10ae13"
+version = "2.7.3"
+source = "git+https://github.com/claration/Impactor?rev=2ba32ea43246bd4db0265eb3120d3c72e39f5b22#2ba32ea43246bd4db0265eb3120d3c72e39f5b22"
 dependencies = [
  "android-loader",
  "anyhow",
@@ -3326,8 +3363,8 @@ dependencies = [
 
 [[package]]
 name = "plume_core"
-version = "2.7.2"
-source = "git+https://github.com/claration/Impactor?rev=b13d99559febd63e3710dfdd0ef8cdd78d10ae13#b13d99559febd63e3710dfdd0ef8cdd78d10ae13"
+version = "2.7.3"
+source = "git+https://github.com/claration/Impactor?rev=2ba32ea43246bd4db0265eb3120d3c72e39f5b22#2ba32ea43246bd4db0265eb3120d3c72e39f5b22"
 dependencies = [
  "aes 0.9.4",
  "aes-gcm",
@@ -3363,8 +3400,8 @@ dependencies = [
 
 [[package]]
 name = "plume_store"
-version = "2.7.2"
-source = "git+https://github.com/claration/Impactor?rev=b13d99559febd63e3710dfdd0ef8cdd78d10ae13#b13d99559febd63e3710dfdd0ef8cdd78d10ae13"
+version = "2.7.3"
+source = "git+https://github.com/claration/Impactor?rev=2ba32ea43246bd4db0265eb3120d3c72e39f5b22#2ba32ea43246bd4db0265eb3120d3c72e39f5b22"
 dependencies = [
  "chrono",
  "plume_core",
@@ -3375,8 +3412,8 @@ dependencies = [
 
 [[package]]
 name = "plume_utils"
-version = "2.7.2"
-source = "git+https://github.com/claration/Impactor?rev=b13d99559febd63e3710dfdd0ef8cdd78d10ae13#b13d99559febd63e3710dfdd0ef8cdd78d10ae13"
+version = "2.7.3"
+source = "git+https://github.com/claration/Impactor?rev=2ba32ea43246bd4db0265eb3120d3c72e39f5b22#2ba32ea43246bd4db0265eb3120d3c72e39f5b22"
 dependencies = [
  "decompress",
  "flate2",
@@ -4403,6 +4440,7 @@ dependencies = [
  "hex",
  "idevice",
  "log",
+ "mdns-sd",
  "plist",
  "plume_core",
  "plume_store",
@@ -4493,6 +4531,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "socket-pktinfo"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "512f5c35377cf69f350b106df2366c3a1df6bd01b047a7a58c8390b70d28838d"
+dependencies = [
+ "libc",
+ "socket2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "socket2"
 version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4519,6 +4568,9 @@ name = "spin"
 version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
+dependencies = [
+ "lock_api",
+]
 
 [[package]]
 name = "spki"
